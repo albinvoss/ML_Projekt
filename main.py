@@ -11,6 +11,8 @@ from pathlib import Path
 import seaborn as sns
 import matplotlib.pyplot as plt
 
+
+
 # Init CSV files to Dataframes
 
 DATA_DIR = (
@@ -30,6 +32,8 @@ print(physiology.isna().sum())
 print(labels.isna().sum())
 print(demographics.isna().sum())
 print(activity.isna().sum())
+
+# Check for zero values in physiology table
 print((physiology["value"] == 0).sum())
 
 # Merging Demographics table into the Physiology table
@@ -60,6 +64,27 @@ xgb_pipeline = Pipeline([("scaler", StandardScaler()), ("classifier", xgb(random
 
 
 # Make DF alert next 24 hours
+
+
+
+extended_physiology["alert_next_24h"] = 0 # set default value to 0 (no alert in next 24 hours)
+
+for row in extended_physiology.itertuples():
+    patient_id = row.patient_id
+    measurement_time = row.timestamp
+
+    for label_row in labels[labels["patient_id"] == patient_id].itertuples(): # Only check labels for the same patient
+
+        label_time = label_row.timestamp
+
+        # "If total seconds between measurment time and alert time is >= 0 and <= 24 hours"
+        if 0 <= (label_time - measurement_time).total_seconds() <= (24 * 60 * 60):
+            extended_physiology.at[row.Index, "alert_next_24h"] = 1 # Set alert_next_24h to 1 (True)
+            break
+
+
+
+
 # Mean both BP, heartrate, weight, ... (for the past 48/24/72 etc hours)
 # with and without agitation, this may be only for activity table
 # merge labels DF into the extended physiology table
