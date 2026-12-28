@@ -3,6 +3,8 @@
 import matplotlib.pyplot as plt
 import pandas as pd
 from imblearn.over_sampling import SMOTE
+from imblearn.over_sampling import SMOTENC
+from sklearn.decomposition import PCA
 from imblearn.pipeline import Pipeline
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
@@ -130,19 +132,17 @@ def make_sample(row, measurements, alert_dates):
         sample[f"{feature}_mean"] = group["value"].mean()
         sample[f"{feature}_std"] = group["value"].std()
 
-    # Carry forward only the last known weight when the window has none.
-    # If no body weight is available in the observation window
-    if pd.isna(sample.get("body_weight_mean")):
+    # Use only readings available at prediction time, including those before the window.
+    # So, if a device has no readings in the observation window, 
+    # we can still use the latest reading before the prediction time.
+    history = measurements.loc[dates <= row.date].dropna(subset=["value"])
+    latest = history.sort_values("date", kind="stable").drop_duplicates("device_type", keep="last")
+    for reading in latest.itertuples():
+        feature = DEVICE_FEATURES.get(reading.device_type, reading.device_type)
+        sample[f"{feature}_latest"] = reading.value
+        if pd.isna(sample.get(f"{feature}_mean")):
+            sample[f"{feature}_mean"] = reading.value
 
-        # Retrieve all previous body weight measurements
-        weights = measurements[measurements["device_type"] == "Body weight"]
-        weights = weights[weights["date"] <= row.date]
-        weights = weights.dropna(subset=["value"])
-
-        # Use the most recent available body weight
-        if not weights.empty:
-            weights = weights.sort_values("date")
-            sample["body_weight_mean"] = weights["value"].iloc[-1]
 
     return sample
 
@@ -154,7 +154,8 @@ def build_prediction_table(measurements, labels):
     - date
     - age
     - sex
-    - mean and std of each device feature over the past 48 hours
+    - 48-hour mean and std per device, with the latest known value filling missing means
+    - latest known reading per device
 
     and the target:
     - whether an alert occurs in the next 24 hours (0 or 1)
@@ -198,6 +199,7 @@ def build_prediction_table(measurements, labels):
     for name in DEVICE_FEATURES.values():
         features.append(f"{name}_mean")
         features.append(f"{name}_std")
+        features.append(f"{name}_latest")
 
 
     
@@ -250,6 +252,14 @@ def build_pipelines():
             ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
             ("classifier", LogisticRegression(random_state=RANDOM_STATE, max_iter=1000)),
         ])
+
+    lr_pipeline_with_smote_and_PCA = Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scaler", StandardScaler()),
+            ("pca", PCA(n_components=0.95)),
+            ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+            ("classifier", LogisticRegression(random_state=RANDOM_STATE, max_iter=1000)),
+        ])
     
     rf_pipeline = Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
@@ -262,15 +272,26 @@ def build_pipelines():
             ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
         ])
 
-    
-    xgb_pipeline = Pipeline([("classifier", XGBClassifier(random_state=RANDOM_STATE))])
-    
-    xgb_pipeline_with_smote = Pipeline([
-        ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+    rf_pipeline_with_smote_and_pca = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+            ("pca", PCA(n_components=0.95)),
+            ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
+        ])
+
+    xgb_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
         ("classifier", XGBClassifier(random_state=RANDOM_STATE))
         ])
 
-    return lr_pipeline, lr_pipeline_with_smote, rf_pipeline, rf_pipeline_with_smote, xgb_pipeline, xgb_pipeline_with_smote
+    xgb_pipeline_with_pca = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("pca", PCA(n_components=0.95)),
+        ("classifier", XGBClassifier(random_state=RANDOM_STATE)),
+    ])
+
+
+    return lr_pipeline, lr_pipeline_with_smote, lr_pipeline_with_smote_and_PCA, rf_pipeline, rf_pipeline_with_smote, rf_pipeline_with_smote_and_pca, xgb_pipeline, xgb_pipeline_with_pca
 
 
 def evaluate_model(name, pipeline, table, threshold=0.5):
@@ -315,25 +336,33 @@ def evaluate_model(name, pipeline, table, threshold=0.5):
     print(classification_report(target.iloc[test], predictions, zero_division=0))
 
 
+
 def main():
     measurements, labels, activity = load_data(DATA_DIR)
     show_alert_distribution(labels)
     table = build_prediction_table(measurements, labels)
     show_prediction_summary(table)
 
-    lr_pipeline, lr_pipeline_with_smote, rf_pipeline, rf_pipeline_with_smote, xgb_pipeline, xgb_pipeline_with_smote = build_pipelines()
+
+    lr_pipeline, lr_pipeline_with_smote, lr_pipeline_with_smote_and_pca, rf_pipeline, rf_pipeline_with_smote, rf_pipeline_with_smote_and_pca, xgb_pipeline, xgb_pipeline_with_pca = build_pipelines()
     
     evaluate_model("Logistic Regression", lr_pipeline, table)
 
     evaluate_model("Logistic Regression with SMOTE", lr_pipeline_with_smote, table)
 
+    evaluate_model("Logistic Regression with SMOTE and PCA", lr_pipeline_with_smote_and_pca, table)
+
     evaluate_model("Random Forest", rf_pipeline, table, threshold=0.25)
 
     evaluate_model("Random Forest with SMOTE", rf_pipeline_with_smote, table, threshold=0.25)
 
+    evaluate_model("Random Forest with SMOTE and PCA", rf_pipeline_with_smote_and_pca, table, threshold=0.25)
+
     evaluate_model("XGBoost", xgb_pipeline, table, threshold=0.25)
 
-    evaluate_model("XGBoost with SMOTE", xgb_pipeline_with_smote, table, threshold=0.25)
+    evaluate_model("XGBoost with PCA", xgb_pipeline_with_pca, table, threshold=0.25)
+
+    
 
 if __name__ == "__main__":
     main()
