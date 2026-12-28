@@ -16,7 +16,7 @@ from sklearn.metrics import classification_report
 
 
 DATA_DIR = Path(__file__).resolve().parent / "DATA_AND_EXAMPLE" / "Dataset"
-OBSERVATION_WINDOW = pd.Timedelta(hours=48)
+OBSERVATION_WINDOW = pd.Timedelta(hours=24)
 PREDICTION_WINDOW = pd.Timedelta(hours=24)
 TARGET = "alert_next_24h"
 RANDOM_STATE = 42
@@ -49,7 +49,7 @@ def load_data(data_dir):
     physiology = pd.read_csv(data_dir / "Physiology.csv", parse_dates=["date"])
     labels = pd.read_csv(data_dir / "Labels.csv", parse_dates=["date"])
     demographics = pd.read_csv(data_dir / "Demographics.csv")
-    activity = pd.read_csv(data_dir / "Activity.csv")
+    activity = pd.read_csv(data_dir / "Activity.csv", parse_dates=["date"])
 
     for name, table in [
         ("Physiology", physiology),
@@ -60,7 +60,8 @@ def load_data(data_dir):
         print(f"\nMissing values in {name}")
         print(table.isna().sum())
 
-    measurements = physiology.merge(demographics, on="patient_id", how="left")
+    # Keep demographics for patients who have activity records only.
+    measurements = physiology.merge(demographics, on="patient_id", how="outer")
     print(measurements.groupby(["patient_id", "device_type"]).size())
 
     return measurements, labels, activity
@@ -103,112 +104,113 @@ def show_alert_distribution(labels):
     )
 
 
-def make_sample(row, measurements, alert_dates):
-    """
-    Create a sample for prediction based on the given row and measurement data.
-    """
+"""def build_prediction_table(measurements, labels, activity=None):"""
+"""At midnight, use the past 24 hours to predict alerts in the next 24 hours."""
+"""keys = ["patient_id", "date"]
+    events = measurements[keys]
+    if activity is not None:
+        events = pd.concat([events, activity[keys]], ignore_index=True)
+
+    # Use each patient's first and last recorded days as the available date range.
+    bounds = events.groupby("patient_id")["date"].agg(["min", "max"]).dropna()
+    schedule = []
+    for patient_id, period in bounds.iterrows():
+        first = period["min"].normalize() + OBSERVATION_WINDOW
+        last = period["max"].normalize()
+        for midnight in pd.date_range(first, last, freq=PREDICTION_WINDOW):
+            schedule.append((patient_id, midnight))
+
+    table = pd.DataFrame(schedule, columns=keys)
+    table["date"] = pd.to_datetime(table["date"])
+    demographics = measurements[["patient_id", "age", "sex"]].drop_duplicates("patient_id")
+    table = table.merge(demographics, on="patient_id", how="left")
+
+    # Assign readings to the following midnight. Empty days keep NaN features.
+    daily = measurements.assign(date=measurements["date"].dt.normalize() + OBSERVATION_WINDOW)
+    for device, feature in DEVICE_FEATURES.items():
+        values = daily.loc[daily["device_type"] == device].groupby(keys)["value"]
+        stats = pd.DataFrame({
+            f"{feature}_mean": values.mean(),
+            f"{feature}_std": values.std(ddof=0),
+        })
+        table = table.join(stats, on=keys)
+
+    # An alert at midnight belongs to the prediction issued at that midnight.
+    outcomes = labels.assign(date=labels["date"].dt.normalize())
+    alert_days = pd.MultiIndex.from_frame(outcomes[keys])
+    table[TARGET] = pd.MultiIndex.from_frame(table[keys]).isin(alert_days).astype(int)
+    return table"""
 
 
-    # Filter measurements to only include those within the observation window before the prediction time.
-    dates = measurements["date"]
-    in_window = dates.between(row.date - OBSERVATION_WINDOW, row.date, inclusive="right")
-    past = measurements[in_window]
-    if past.empty: # No measurements in the observation window, cannot create a sample.
-        return None
+def build_prediction_table(measurements, labels, activity=None):
+    """At midnight, use the past 24 hours to predict alerts in the next 24 hours."""
 
-    # An alert at the prediction time is already known.
-    future = alert_dates.between(row.date, row.date + PREDICTION_WINDOW, inclusive="right")
-    sample = {
-        "patient_id": row.patient_id,
-        "date": row.date,
-        "age": row.age,
-        "sex": row.sex,
-        TARGET: int(future.any()),
-    }
+    keys = ["patient_id", "date"]
 
-    # Calculate mean and standard deviation for each device feature in the observation window.
-    for device, group in past.groupby("device_type"):
-        feature = DEVICE_FEATURES.get(device, device)
-        sample[f"{feature}_mean"] = group["value"].mean()
-        sample[f"{feature}_std"] = group["value"].std()
+    events = measurements[keys]
+    if activity is not None:
+        events = pd.concat([events, activity[keys]], ignore_index=True)
 
-    # Use only readings available at prediction time, including those before the window.
-    # So, if a device has no readings in the observation window, 
-    # we can still use the latest reading before the prediction time.
-    history = measurements.loc[dates <= row.date].dropna(subset=["value"])
-    latest = history.sort_values("date", kind="stable").drop_duplicates("device_type", keep="last")
-    for reading in latest.itertuples():
-        feature = DEVICE_FEATURES.get(reading.device_type, reading.device_type)
-        sample[f"{feature}_latest"] = reading.value
-        if pd.isna(sample.get(f"{feature}_mean")):
-            sample[f"{feature}_mean"] = reading.value
+    # Generate one prediction at midnight each day.
+    bounds = events.groupby("patient_id")["date"].agg(["min", "max"]).dropna()
 
+    schedule = []
+    for patient_id, period in bounds.iterrows():
+        first = (period["min"] + OBSERVATION_WINDOW).ceil("D")
+        last = period["max"].normalize()
 
-    return sample
+        for prediction_time in pd.date_range(first, last, freq="24h"):
+            schedule.append((patient_id, prediction_time))
 
+    table = pd.DataFrame(schedule, columns=keys)
+    table["date"] = pd.to_datetime(table["date"])
 
-def build_prediction_table(measurements, labels):
-    """
-    Build a table with the features:
-    - patient_id
-    - date
-    - age
-    - sex
-    - 48-hour mean and std per device, with the latest known value filling missing means
-    - latest known reading per device
+    demographics = (
+        measurements[["patient_id", "age", "sex"]]
+        .drop_duplicates("patient_id")
+    )
+    table = table.merge(demographics, on="patient_id", how="left")
 
-    and the target:
-    - whether an alert occurs in the next 24 hours (0 or 1)
-    """
+    # Calculate features using only measurements in the preceding 24 hours.
+    feature_rows = []
 
+    for row in table.itertuples(index=False):
+        patient_data = measurements[
+            measurements["patient_id"] == row.patient_id
+        ]
 
-    patients = {}
-    alerts = {}
-    # Group measurements and labels by patient_id for efficient access
-    # So that, patients[patient_id] gives all measurements for that patient, 
-    # and alerts[patient_id] gives all alert dates for that patient.
+        past = patient_data[
+            (patient_data["date"] > row.date - OBSERVATION_WINDOW)
+            & (patient_data["date"] <= row.date)
+        ]
 
-    for patient_id, group in measurements.groupby("patient_id"):
-        patients[patient_id] = group
+        features = {}
 
-    for patient_id, group in labels.groupby("patient_id"):
-        alerts[patient_id] = group["date"]
+        for device, feature in DEVICE_FEATURES.items():
+            values = past.loc[
+                past["device_type"] == device, "value"
+            ].dropna()
 
-    # Create an empty series to use for patients without alerts (avoid KeyError)
-    no_alerts = labels["date"].iloc[:0]
+            features[f"{feature}_mean"] = values.mean()
+            features[f"{feature}_std"] = values.std(ddof=0)
 
-    
-    records = []
+        feature_rows.append(features)
 
-    # create one prediction point per patient and timestamp
-    # (All original measurements are preserved in the patients dictionary)
-    points = measurements.drop_duplicates(["patient_id", "date"])
+    feature_table = pd.DataFrame(feature_rows, index=table.index)
+    table = pd.concat([table, feature_table], axis=1)
 
-    # "for every unique patient and date, create a sample with the features and target"
-    for row in points.itertuples():
-        patient_measurements = patients[row.patient_id]
-        patient_alerts = alerts.get(row.patient_id, no_alerts)
+    # Label positive if an alert occurs in the following 24 hours.
+    alert_dates = labels.groupby("patient_id")["date"].apply(list).to_dict()
 
-        # Create a sample for this patient and date
-        sample = make_sample(row, patient_measurements, patient_alerts)
+    table[TARGET] = [
+        int(any(
+            prediction_time < alert_date <= prediction_time + PREDICTION_WINDOW
+            for alert_date in alert_dates.get(patient_id, [])
+        ))
+        for patient_id, prediction_time in zip(table["patient_id"], table["date"])
+    ]
 
-        if sample is not None: # make_sample returns None if there are no measurements in the observation window
-            records.append(sample)
-
-    features = []
-    for name in DEVICE_FEATURES.values():
-        features.append(f"{name}_mean")
-        features.append(f"{name}_std")
-        features.append(f"{name}_latest")
-
-
-    
-    # Define the column order, including patient information,
-    # extracted device features and the target variable
-    columns = ["patient_id", "date", "age", "sex"] + features + [TARGET]
-    table = pd.DataFrame(records)
-
-    return table.reindex(columns=columns)
+    return table
 
 
 def show_prediction_summary(table):
@@ -336,11 +338,10 @@ def evaluate_model(name, pipeline, table, threshold=0.5):
     print(classification_report(target.iloc[test], predictions, zero_division=0))
 
 
-
 def main():
     measurements, labels, activity = load_data(DATA_DIR)
     show_alert_distribution(labels)
-    table = build_prediction_table(measurements, labels)
+    table = build_prediction_table(measurements, labels, activity)
     show_prediction_summary(table)
 
 
@@ -362,7 +363,6 @@ def main():
 
     evaluate_model("XGBoost with PCA", xgb_pipeline_with_pca, table, threshold=0.25)
 
-    
 
 if __name__ == "__main__":
     main()

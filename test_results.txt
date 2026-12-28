@@ -104,3 +104,339 @@ Test-set evaluation:
 Test-set evaluation:
 
 Test-set evaluation:
+
+Logistic Regression test-set evaluation (threshold 0.5)
+              precision    recall  f1-score   support
+
+           0       0.91      0.70      0.79       453
+           1       0.19      0.50      0.28        64
+
+    accuracy                           0.68       517
+   macro avg       0.55      0.60      0.53       517
+weighted avg       0.82      0.68      0.73       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 37
+False warnings per patient-day: 0.2611 (135 false warnings over 517 patient-days)
+
+
+Logistic Regression with SMOTE test-set evaluation (threshold 0.5)
+              precision    recall  f1-score   support
+
+           0       0.91      0.71      0.80       453
+           1       0.20      0.50      0.28        64
+
+    accuracy                           0.68       517
+   macro avg       0.55      0.61      0.54       517
+weighted avg       0.82      0.68      0.73       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 37
+False warnings per patient-day: 0.2534 (131 false warnings over 517 patient-days)
+
+
+Logistic Regression with SMOTE and PCA test-set evaluation (threshold 0.5)
+              precision    recall  f1-score   support
+
+           0       0.90      0.72      0.80       453
+           1       0.19      0.45      0.27        64
+
+    accuracy                           0.69       517
+   macro avg       0.55      0.59      0.53       517
+weighted avg       0.82      0.69      0.74       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 34
+False warnings per patient-day: 0.2418 (125 false warnings over 517 patient-days)
+
+
+Random Forest test-set evaluation (threshold 0.25)
+              precision    recall  f1-score   support
+
+           0       0.90      0.72      0.80       453
+           1       0.17      0.42      0.25        64
+
+    accuracy                           0.68       517
+   macro avg       0.54      0.57      0.52       517
+weighted avg       0.81      0.68      0.73       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 33
+False warnings per patient-day: 0.2495 (129 false warnings over 517 patient-days)
+
+
+Random Forest with SMOTE test-set evaluation (threshold 0.25)
+              precision    recall  f1-score   support
+
+           0       0.94      0.48      0.64       453
+           1       0.18      0.78      0.29        64
+
+    accuracy                           0.52       517
+   macro avg       0.56      0.63      0.46       517
+weighted avg       0.85      0.52      0.59       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 58
+False warnings per patient-day: 0.4545 (235 false warnings over 517 patient-days)
+
+
+Random Forest with SMOTE and PCA test-set evaluation (threshold 0.25)
+              precision    recall  f1-score   support
+
+           0       0.93      0.31      0.46       453
+           1       0.15      0.84      0.25        64
+
+    accuracy                           0.38       517
+   macro avg       0.54      0.58      0.36       517
+weighted avg       0.84      0.38      0.44       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 62
+False warnings per patient-day: 0.6054 (313 false warnings over 517 patient-days)
+
+
+XGBoost test-set evaluation (threshold 0.25)
+              precision    recall  f1-score   support
+
+           0       0.88      0.91      0.89       453
+           1       0.11      0.08      0.09        64
+
+    accuracy                           0.81       517
+   macro avg       0.49      0.50      0.49       517
+weighted avg       0.78      0.81      0.79       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 6
+False warnings per patient-day: 0.0754 (39 false warnings over 517 patient-days)
+
+
+XGBoost with PCA test-set evaluation (threshold 0.25)
+              precision    recall  f1-score   support
+
+           0       0.88      0.77      0.82       453
+           1       0.13      0.25      0.17        64
+
+    accuracy                           0.70       517
+   macro avg       0.50      0.51      0.50       517
+weighted avg       0.79      0.70      0.74       517
+
+Distinct alerts for test patients: 75
+Alerts with a prediction opportunity: 72
+Alerts caught: 20
+False warnings per patient-day: 0.2050 (106 false warnings over 517 patient-days)
+
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
+
+Test-set evaluation:
