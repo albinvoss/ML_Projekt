@@ -1,317 +1,339 @@
-from imblearn.pipeline import Pipeline
-from sklearn.linear_model import LogisticRegression as LR
-from sklearn.ensemble import RandomForestClassifier as RF
-from xgboost import XGBClassifier as xgb
-import pandas as pd
-import numpy as np
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import f1_score, recall_score, precision_score
-from sklearn.model_selection import cross_val_score, GroupShuffleSplit, StratifiedGroupKFold
-from pathlib import Path
-import seaborn as sns
+﻿from pathlib import Path
+
 import matplotlib.pyplot as plt
-from sklearn.impute import SimpleImputer
+import pandas as pd
 from imblearn.over_sampling import SMOTE
-
-# Init CSV files to Dataframes
-
-DATA_DIR = (
-    Path(__file__).resolve().parent
-    / "DATA_AND_EXAMPLE"
-    / "Dataset"
-)
-
-physiology = pd.read_csv(DATA_DIR / "Physiology.csv", parse_dates=["date"])
-labels = pd.read_csv(DATA_DIR / "Labels.csv", parse_dates=["date"])
-demographics = pd.read_csv(DATA_DIR / "Demographics.csv")
-activity = pd.read_csv(DATA_DIR / "Activity.csv")
-
-# Check for missing values
-
-print(physiology.isna().sum())
-print(labels.isna().sum())
-print(demographics.isna().sum())
-print(activity.isna().sum())
-
-# Check for zero values in physiology table
-print((physiology["value"] == 0).sum())
-
-# Merging Demographics table into the Physiology table
-
-extended_physiology = physiology.merge(demographics, on="patient_id", how="left")
-
-# personal df:s
-
-personal_dfs = {}
-
-for (patient_id, device_type), group in extended_physiology.groupby(["patient_id", "device_type"]):
-    personal_dfs[(patient_id, device_type)] = group.reset_index(drop=True)
-
-print(personal_dfs)
-
-# Plot to visualize the distribution of health alerts
-
-alert_counts = (labels["type"].value_counts(normalize=True) * 100).round(2)  
-
-# print(extended_physiology["device_type"].value_counts())
-
-print(labels["type"].value_counts())
-
-plt.figure(figsize=(10, 5))
-
-alert_counts.plot(kind="barh")
-
-plt.title("Distribution of Health Alerts")
-plt.xlabel("Percentage of Alerts")
-plt.ylabel("Alert Type")
-plt.gca().invert_yaxis()
-
-plt.tight_layout()
-plt.show()
+from imblearn.pipeline import Pipeline
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold, cross_validate
+from sklearn.preprocessing import StandardScaler
+from xgboost import XGBClassifier
+from sklearn.metrics import classification_report
 
 
-# x_train, x_test, y_train, y_test = train_test_split()
+DATA_DIR = Path(__file__).resolve().parent / "DATA_AND_EXAMPLE" / "Dataset"
+OBSERVATION_WINDOW = pd.Timedelta(hours=48)
+PREDICTION_WINDOW = pd.Timedelta(hours=24)
+TARGET = "alert_next_24h"
+RANDOM_STATE = 42
 
-
-# When fridge open and close 8 time in 8 second, maybe fault meybe check later
-
-
-# Make DF alert next 24 hours
-
-
-observation_window = pd.Timedelta(hours=48)  # Use measurements from the past 48 hours
-prediction_window = pd.Timedelta(hours=24)   # Predict alerts within the next 24 hours
-step_size = pd.Timedelta(hours=24)           # Move the sliding window forward by 24 hours
-
-
-prediction_columns = ["patient_id", "date", "age", "sex",
-                     "body_temperature_mean", "body_temperature_std",
-                     "systolic_blood_pressure_mean", "systolic_blood_pressure_std",
-                     "diastolic_blood_pressure_mean", "diastolic_blood_pressure_std",
-                     "heart_rate_mean", "heart_rate_std",
-                     "body_weight_mean", "body_weight_std",
-                     "O/E_ratio_mean", "O/E_ratio_std",
-                     "body_water_mean", "body_water_std",
-                     "skin_temperature_mean", "skin_temperature_std",
-                     "alert_next_24h"]
-prediction_column_set = set(prediction_columns)
-prediction_samples = []
-
-device_type_columns = {
+# The order here determines the feature order in the prediction table.
+DEVICE_FEATURES = {
     "Body Temperature": "body_temperature",
-    "Body weight": "body_weight",
+    "Systolic blood pressure": "systolic_blood_pressure",
     "Diastolic blood pressure": "diastolic_blood_pressure",
     "Heart rate": "heart_rate",
+    "Body weight": "body_weight",
     "O/E - muscle mass": "O/E_ratio",
-    "Skin Temperature": "skin_temperature",
-    "Systolic blood pressure": "systolic_blood_pressure",
     "Total body water": "body_water",
+    "Skin Temperature": "skin_temperature",
 }
+AGE_CODES = {"(70, 80]": 0, "(80, 90]": 1, "(90, 110]": 2}
+SEX_CODES = {"Male": 0, "Female": 1}
 
 
+def load_data(data_dir):
+    """
+    Load the CSV files from the data directory and print the number of missing values in each table.
 
-for row in extended_physiology.drop_duplicates(subset=["patient_id", "date"]).itertuples():
-    patient_id = row.patient_id
-    current_time = row.date
+    Returns:
+        measurements (pd.DataFrame): Merged physiology and demographics data.
+        labels (pd.DataFrame): Health alert labels.
+        activity (pd.DataFrame): Activity data.
+    """
 
-    # Define the observation window for the current time
-    observation_start = current_time - observation_window
-    observation_end = current_time
+    physiology = pd.read_csv(data_dir / "Physiology.csv", parse_dates=["date"])
+    labels = pd.read_csv(data_dir / "Labels.csv", parse_dates=["date"])
+    demographics = pd.read_csv(data_dir / "Demographics.csv")
+    activity = pd.read_csv(data_dir / "Activity.csv")
 
-    # Filter physiology measurements within the observation window
-    past_data = extended_physiology[
-        (extended_physiology["patient_id"] == patient_id) &
-        (extended_physiology["date"] > observation_start) &
-        (extended_physiology["date"] <= observation_end)
-    ]
+    for name, table in [
+        ("Physiology", physiology),
+        ("Labels", labels),
+        ("Demographics", demographics),
+        ("Activity", activity),
+    ]:
+        print(f"\nMissing values in {name}")
+        print(table.isna().sum())
 
-    # Skip if no physiology measurements are available in the observation window
-    if past_data.empty:
-        continue
+    measurements = physiology.merge(demographics, on="patient_id", how="left")
+    print(measurements.groupby(["patient_id", "device_type"]).size())
 
-    # Define the prediction window for the current time
-    prediction_start = current_time
-    prediction_end = current_time + prediction_window
+    return measurements, labels, activity
 
-    # Filter health alerts within the prediction window
-    future_alerts = labels[
-        (labels["patient_id"] == patient_id) &
-        (labels["date"] > prediction_start) &
-        (labels["date"] <= prediction_end)
-    ]
 
-    # Create a sample containing demographic information and the target variable
+def plot_percentages(percentages, title, xlabel, ylabel, height, xlim=None):
+    """
+    Plot a horizontal bar chart of percentages.
+
+    :param percentages: Series of percentages to plot
+    :param title: Title for the plot
+    :param xlabel: Label for the x-axis
+    :param ylabel: Label for the y-axis
+    :param height: Height of the plot
+    :param xlim: Limits for the x-axis
+    """
+    _, ax = plt.subplots(figsize=(10, height))
+    percentages.plot.barh(ax=ax)
+    ax.set(title=title, xlabel=xlabel, ylabel=ylabel, xlim=xlim)
+    ax.invert_yaxis()
+    plt.tight_layout()
+    plt.show()
+
+
+def show_alert_distribution(labels):
+    """
+    Show percentage of different types of health alerts 
+    through a bar chart and print the counts of each alert type.
+    """
+
+    counts = labels["type"].value_counts()
+    print(counts)
+
+    plot_percentages(
+        (counts / counts.sum() * 100).round(2),
+        "Distribution of Health Alerts",
+        "Percentage of Alerts",
+        "Alert Type",
+        height=5,
+    )
+
+
+def make_sample(row, measurements, alert_dates):
+    """
+    Create a sample for prediction based on the given row and measurement data.
+    """
+
+
+    # Filter measurements to only include those within the observation window before the prediction time.
+    dates = measurements["date"]
+    in_window = dates.between(row.date - OBSERVATION_WINDOW, row.date, inclusive="right")
+    past = measurements[in_window]
+    if past.empty: # No measurements in the observation window, cannot create a sample.
+        return None
+
+    # An alert at the prediction time is already known.
+    future = alert_dates.between(row.date, row.date + PREDICTION_WINDOW, inclusive="right")
     sample = {
-        "patient_id": patient_id,
-        "date": current_time,
+        "patient_id": row.patient_id,
+        "date": row.date,
         "age": row.age,
         "sex": row.sex,
-        "alert_next_24h": int(not future_alerts.empty)
+        TARGET: int(future.any()),
     }
 
-    # Calculate statistical features for each device type within the observation window
-    for device_type, device_group in past_data.groupby("device_type"):
-        feature_name = device_type_columns.get(device_type, device_type)
-        sample[f"{feature_name}_mean"] = device_group["value"].mean()
-        sample[f"{feature_name}_std"] = device_group["value"].std()
+    # Calculate mean and standard deviation for each device feature in the observation window.
+    for device, group in past.groupby("device_type"):
+        feature = DEVICE_FEATURES.get(device, device)
+        sample[f"{feature}_mean"] = group["value"].mean()
+        sample[f"{feature}_std"] = group["value"].std()
 
-    # If body weight is missing, retrieve the latest known body weight
-    if pd.isna(sample.get("body_weight_mean", np.nan)):
+    # Carry forward only the last known weight when the window has none.
+    # If no body weight is available in the observation window
+    if pd.isna(sample.get("body_weight_mean")):
 
-        previous_weights = extended_physiology[
-            (extended_physiology["patient_id"] == patient_id) &
-            (extended_physiology["device_type"] == "Body weight") &
-            (extended_physiology["date"] <= current_time)
-        ].dropna(subset=["value"])
+        # Retrieve all previous body weight measurements
+        weights = measurements[measurements["device_type"] == "Body weight"]
+        weights = weights[weights["date"] <= row.date]
+        weights = weights.dropna(subset=["value"])
 
-        if not previous_weights.empty:
-            latest_weight = previous_weights.sort_values("date").iloc[-1]
+        # Use the most recent available body weight
+        if not weights.empty:
+            weights = weights.sort_values("date")
+            sample["body_weight_mean"] = weights["value"].iloc[-1]
 
-            sample["body_weight_mean"] = latest_weight["value"]
-
-
-
-    # Keep feature columns in the order they first appear.
-    for column in sample:
-        if column not in prediction_column_set:
-            prediction_columns.append(column)
-            prediction_column_set.add(column)
-    prediction_samples.append(sample)
+    return sample
 
 
-prediction_df = pd.DataFrame(prediction_samples).reindex(columns=prediction_columns)
+def build_prediction_table(measurements, labels):
+    """
+    Build a table with the features:
+    - patient_id
+    - date
+    - age
+    - sex
+    - mean and std of each device feature over the past 48 hours
+
+    and the target:
+    - whether an alert occurs in the next 24 hours (0 or 1)
+    """
 
 
-# print(prediction_df.shape)
-# print(prediction_df.columns.tolist())
-print(prediction_df)
+    patients = {}
+    alerts = {}
+    # Group measurements and labels by patient_id for efficient access
+    # So that, patients[patient_id] gives all measurements for that patient, 
+    # and alerts[patient_id] gives all alert dates for that patient.
+
+    for patient_id, group in measurements.groupby("patient_id"):
+        patients[patient_id] = group
+
+    for patient_id, group in labels.groupby("patient_id"):
+        alerts[patient_id] = group["date"]
+
+    # Create an empty series to use for patients without alerts (avoid KeyError)
+    no_alerts = labels["date"].iloc[:0]
+
+    
+    records = []
+
+    # create one prediction point per patient and timestamp
+    # (All original measurements are preserved in the patients dictionary)
+    points = measurements.drop_duplicates(["patient_id", "date"])
+
+    # "for every unique patient and date, create a sample with the features and target"
+    for row in points.itertuples():
+        patient_measurements = patients[row.patient_id]
+        patient_alerts = alerts.get(row.patient_id, no_alerts)
+
+        # Create a sample for this patient and date
+        sample = make_sample(row, patient_measurements, patient_alerts)
+
+        if sample is not None: # make_sample returns None if there are no measurements in the observation window
+            records.append(sample)
+
+    features = []
+    for name in DEVICE_FEATURES.values():
+        features.append(f"{name}_mean")
+        features.append(f"{name}_std")
 
 
-# Check how many patients have alerts in the next 24 hours
-print(
-    prediction_df.groupby("patient_id")["alert_next_24h"]
-    .value_counts()
-    .unstack(fill_value=0)
-)
+    
+    # Define the column order, including patient information,
+    # extracted device features and the target variable
+    columns = ["patient_id", "date", "age", "sex"] + features + [TARGET]
+    table = pd.DataFrame(records)
+
+    return table.reindex(columns=columns)
+
+
+def show_prediction_summary(table):
+    """
+    Show a summary of the prediction table, including the distribution
+    of the target variable and the percentage of missing values per feature.
+    """
+
+    print(table.head())
+    print(table.groupby("patient_id")[TARGET].value_counts().unstack(fill_value=0))
+    missing = (table.isna().mean() * 100).sort_values(ascending=False)
+    print(missing.round(2))
+    plot_percentages(
+        missing,
+        "Percentage of Missing Values per Feature",
+        "Percentage of Missing Values",
+        "Feature",
+        height=7,
+        xlim=(0, 100),
+    )
+
+
+def build_pipelines():
+    """
+    Build and returnthe pipelines we use.
+    """
 
 
 
+    lr_pipeline = Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scaler", StandardScaler()),
+            ("classifier", LogisticRegression(
+                random_state=RANDOM_STATE, class_weight="balanced", max_iter=1000
+            )),
+        ])
+
+    lr_pipeline_with_smote = Pipeline([
+            ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
+            ("scaler", StandardScaler()),
+            ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+            ("classifier", LogisticRegression(random_state=RANDOM_STATE, max_iter=1000)),
+        ])
+    
+    rf_pipeline = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
+        ])
+
+    rf_pipeline_with_smote = Pipeline([
+            ("imputer", SimpleImputer(strategy="median")),
+            ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+            ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
+        ])
+
+    
+    xgb_pipeline = Pipeline([("classifier", XGBClassifier(random_state=RANDOM_STATE))])
+    
+    xgb_pipeline_with_smote = Pipeline([
+        ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+        ("classifier", XGBClassifier(random_state=RANDOM_STATE))
+        ])
+
+    return lr_pipeline, lr_pipeline_with_smote, rf_pipeline, rf_pipeline_with_smote, xgb_pipeline, xgb_pipeline_with_smote
 
 
-missing_percentage = (
-    prediction_df.isna().mean() * 100
-).sort_values(ascending=False)
+def evaluate_model(name, pipeline, table, threshold=0.5):
+    features = table.drop(columns=["patient_id", "date", TARGET])
+    features["age"] = features["age"].map(AGE_CODES)
+    features["sex"] = features["sex"].map(SEX_CODES)
+    target = table[TARGET]
+    groups = table["patient_id"]
 
-print(missing_percentage.round(2))
+    # Keep each patient's samples together in both the holdout and validation folds.
+    splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=RANDOM_STATE)
+    train, test = next(splitter.split(features, target, groups))
+    x_train, y_train = features.iloc[train], target.iloc[train]
+    scores = cross_validate(
+        pipeline,
+        x_train,
+        y_train,
+        groups=groups.iloc[train],
+        cv=StratifiedGroupKFold(n_splits=5),
+        scoring=["precision", "recall", "f1"],
+    )
+    print(f"\n{name} Model Evaluation (cross-validation)")
+    print("F1:", scores["test_f1"].mean())
+    print("Recall:", scores["test_recall"].mean())
+    print("Precision:", scores["test_precision"].mean())
 
+    pipeline.fit(x_train, y_train)
 
-plt.figure(figsize=(10, 7))
+    probabilities = pipeline.predict_proba(features.iloc[test])[:, 1]
+    predictions = (probabilities >= threshold).astype(int)
 
-missing_percentage.plot(kind="barh")
+    # predictions = pipeline.predict(features.iloc[test])
+    
+    print("\nTraining distribution:")
+    print(y_train.value_counts(normalize=True) * 100)
+    print("\nTesting distribution:")
+    print(target.iloc[test].value_counts(normalize=True) * 100)
+    print("\nPredicted distribution:")
+    print(pd.Series(predictions).value_counts())
 
-plt.title("Percentage of Missing Values per Feature")
-plt.xlabel("Percentage of Missing Values")
-plt.ylabel("Feature")
-plt.xlim(0, 100)
-plt.gca().invert_yaxis()
-
-plt.tight_layout()
-plt.show()
-
-
-# Drop columns with more than 50% missing values, We choose to keep
-# "body_water" since there are 68 body water alerts in labels
-"""prediction_df = prediction_df.drop(columns=[
-    "skin_temperature_mean",
-    "skin_temperature_std",
-    "O/E_ratio_mean",
-    "O/E_ratio_std"
-])"""
-
-
-
-prediction_df["age"] = prediction_df["age"].map({
-    "(70, 80]": 0,
-    "(80, 90]": 1,
-    "(90, 110]": 2
-})
-
-prediction_df["sex"] = prediction_df["sex"].map({
-    "Male": 0,
-    "Female": 1
-})
-
-# TRAINING HERE 
-
-X = prediction_df.drop(columns=["patient_id", "date", "alert_next_24h"])
-
-y = prediction_df["alert_next_24h"]
-
-# Imputation is needed for Logistic Regression, as it cannot handle missing values
-lr_pipeline = Pipeline([
-    ("imputer", SimpleImputer(strategy="median", add_indicator=True)),
-    ("scaler", StandardScaler()),
-    ('smote', SMOTE(sampling_strategy='not majority', k_neighbors=1, random_state=42)),
-    ("classifier", LR(
-        random_state=42,
-        class_weight="balanced",
-        max_iter=1000
-    ))
-])
-
-# Imputation is needed for Random Forest, as it cannot handle missing values
-rf_pipeline = Pipeline([
-    ("imputer", SimpleImputer(strategy="median")),
-    ("classifier", RF(random_state=42))
-])
-
-# No imputation needed for XGBoost, as it can handle missing values internally
-xgb_pipeline = Pipeline([("classifier", xgb(random_state=42))])
-
-# Define the models and their corresponding pipelines
-groups = prediction_df["patient_id"]
-
-splitter = GroupShuffleSplit(n_splits=5, test_size=0.2, random_state=42)
-
-train_idx, test_idx = next(splitter.split(X, y, groups=groups))
-
-X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
-y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
-
-cv = StratifiedGroupKFold(n_splits=5)
-
-# Logistic Regression model training and evaluation
-
-lr_pipeline.fit(X_train, y_train)
-
-y_pred = lr_pipeline.predict(X_test)
-
-precision = cross_val_score(lr_pipeline, X_train, y_train, cv=cv, scoring="precision", groups=groups.iloc[train_idx])
-recall = cross_val_score(lr_pipeline, X_train, y_train, cv=cv, scoring="recall", groups=groups.iloc[train_idx])
-f1 = cross_val_score(lr_pipeline, X_train, y_train, cv=cv, scoring="f1", groups=groups.iloc[train_idx])
-
-print("Logistic Regression Model Evaluation:\n")
-print("F1:", f1.mean())
-print("Recall:", recall.mean())
-print("Precision:", precision.mean())
+    print("\nTest-set evaluation:", file=open("test_results.txt", "a"))
+    print(classification_report(target.iloc[test], predictions, zero_division=0))
 
 
-print("Training distribution:")
-print(y_train.value_counts(normalize=True) * 100)
+def main():
+    measurements, labels, activity = load_data(DATA_DIR)
+    show_alert_distribution(labels)
+    table = build_prediction_table(measurements, labels)
+    show_prediction_summary(table)
 
-print("\nTesting distribution:")
-print(y_test.value_counts(normalize=True) * 100)
+    lr_pipeline, lr_pipeline_with_smote, rf_pipeline, rf_pipeline_with_smote, xgb_pipeline, xgb_pipeline_with_smote = build_pipelines()
+    
+    evaluate_model("Logistic Regression", lr_pipeline, table)
 
-print("\nPredicted distribution:")
-print(pd.Series(y_pred).value_counts())
+    evaluate_model("Logistic Regression with SMOTE", lr_pipeline_with_smote, table)
 
+    evaluate_model("Random Forest", rf_pipeline, table, threshold=0.25)
 
-# with and without agitation, this may be only for activity table
-# merge labels DF into the extended physiology table
-# pd.Timedelta(hours=...)
-# divide into train adn test data
-# pipeline
-# cross val
-# fit best
-# Merge acitivty table into extended physiology
-# repeat test and train steps with and without health alerts
+    evaluate_model("Random Forest with SMOTE", rf_pipeline_with_smote, table, threshold=0.25)
+
+    evaluate_model("XGBoost", xgb_pipeline, table, threshold=0.25)
+
+    evaluate_model("XGBoost with SMOTE", xgb_pipeline_with_smote, table, threshold=0.25)
+
+if __name__ == "__main__":
+    main()
