@@ -1,5 +1,7 @@
 ﻿from pathlib import Path
 
+from contextlib import redirect_stdout
+
 import matplotlib.pyplot as plt
 import pandas as pd
 from imblearn.over_sampling import SMOTE
@@ -12,7 +14,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold, cross_validate
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
-from sklearn.metrics import classification_report
+from sklearn.metrics import classification_report, confusion_matrix
 
 
 DATA_DIR = Path(__file__).resolve().parent / "DATA_AND_EXAMPLE" / "Dataset"
@@ -38,7 +40,7 @@ SEX_CODES = {"Male": 0, "Female": 1}
 
 def load_data(data_dir):
     """
-    Load the CSV files from the data directory and print the number of missing values in each table.
+    Load the CSV files and attach demographics to the measurements.
 
     Returns:
         measurements (pd.DataFrame): Merged physiology and demographics data.
@@ -51,18 +53,9 @@ def load_data(data_dir):
     demographics = pd.read_csv(data_dir / "Demographics.csv")
     activity = pd.read_csv(data_dir / "Activity.csv", parse_dates=["date"])
 
-    for name, table in [
-        ("Physiology", physiology),
-        ("Labels", labels),
-        ("Demographics", demographics),
-        ("Activity", activity),
-    ]:
-        print(f"\nMissing values in {name}")
-        print(table.isna().sum())
 
     # Keep demographics for patients who have activity records only.
     measurements = physiology.merge(demographics, on="patient_id", how="outer")
-    print(measurements.groupby(["patient_id", "device_type"]).size())
 
     return measurements, labels, activity
 
@@ -89,11 +82,10 @@ def plot_percentages(percentages, title, xlabel, ylabel, height, xlim=None):
 def show_alert_distribution(labels):
     """
     Show percentage of different types of health alerts 
-    through a bar chart and print the counts of each alert type.
+    through a bar chart.
     """
 
     counts = labels["type"].value_counts()
-    print(counts)
 
     plot_percentages(
         (counts / counts.sum() * 100).round(2),
@@ -102,45 +94,6 @@ def show_alert_distribution(labels):
         "Alert Type",
         height=5,
     )
-
-
-"""def build_prediction_table(measurements, labels, activity=None):"""
-"""At midnight, use the past 24 hours to predict alerts in the next 24 hours."""
-"""keys = ["patient_id", "date"]
-    events = measurements[keys]
-    if activity is not None:
-        events = pd.concat([events, activity[keys]], ignore_index=True)
-
-    # Use each patient's first and last recorded days as the available date range.
-    bounds = events.groupby("patient_id")["date"].agg(["min", "max"]).dropna()
-    schedule = []
-    for patient_id, period in bounds.iterrows():
-        first = period["min"].normalize() + OBSERVATION_WINDOW
-        last = period["max"].normalize()
-        for midnight in pd.date_range(first, last, freq=PREDICTION_WINDOW):
-            schedule.append((patient_id, midnight))
-
-    table = pd.DataFrame(schedule, columns=keys)
-    table["date"] = pd.to_datetime(table["date"])
-    demographics = measurements[["patient_id", "age", "sex"]].drop_duplicates("patient_id")
-    table = table.merge(demographics, on="patient_id", how="left")
-
-    # Assign readings to the following midnight. Empty days keep NaN features.
-    daily = measurements.assign(date=measurements["date"].dt.normalize() + OBSERVATION_WINDOW)
-    for device, feature in DEVICE_FEATURES.items():
-        values = daily.loc[daily["device_type"] == device].groupby(keys)["value"]
-        stats = pd.DataFrame({
-            f"{feature}_mean": values.mean(),
-            f"{feature}_std": values.std(ddof=0),
-        })
-        table = table.join(stats, on=keys)
-
-    # An alert at midnight belongs to the prediction issued at that midnight.
-    outcomes = labels.assign(date=labels["date"].dt.normalize())
-    alert_days = pd.MultiIndex.from_frame(outcomes[keys])
-    table[TARGET] = pd.MultiIndex.from_frame(table[keys]).isin(alert_days).astype(int)
-    return table"""
-
 
 def build_prediction_table(measurements, labels, activity=None):
     """At midnight, use the past 24 hours to predict alerts in the next 24 hours."""
@@ -219,10 +172,10 @@ def show_prediction_summary(table):
     of the target variable and the percentage of missing values per feature.
     """
 
-    print(table.head())
-    print(table.groupby("patient_id")[TARGET].value_counts().unstack(fill_value=0))
+    print(f"Prediction dates    {table['date'].min():%d %b %Y} to {table['date'].max():%d %b %Y}")
+    print("Each midnight, the previous 24 hours of readings inform a forecast for the next 24 hours.")
+    print("A positive day means the patient had at least one alert during the forecast period.")
     missing = (table.isna().mean() * 100).sort_values(ascending=False)
-    print(missing.round(2))
     plot_percentages(
         missing,
         "Percentage of Missing Values per Feature",
@@ -296,16 +249,7 @@ def build_pipelines():
     return lr_pipeline, lr_pipeline_with_smote, lr_pipeline_with_smote_and_PCA, rf_pipeline, rf_pipeline_with_smote, rf_pipeline_with_smote_and_pca, xgb_pipeline, xgb_pipeline_with_pca
 
 
-def evaluate_model(name, pipeline, table, threshold=0.5):
-    features = table.drop(columns=["patient_id", "date", TARGET])
-    features["age"] = features["age"].map(AGE_CODES)
-    features["sex"] = features["sex"].map(SEX_CODES)
-    target = table[TARGET]
-    groups = table["patient_id"]
-
-    # Keep each patient's samples together in both the holdout and validation folds.
-    splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=RANDOM_STATE)
-    train, test = next(splitter.split(features, target, groups))
+def evaluate_model(pipeline, features, target, groups, train, test, threshold):
     x_train, y_train = features.iloc[train], target.iloc[train]
     scores = cross_validate(
         pipeline,
@@ -313,55 +257,111 @@ def evaluate_model(name, pipeline, table, threshold=0.5):
         y_train,
         groups=groups.iloc[train],
         cv=StratifiedGroupKFold(n_splits=5),
-        scoring=["precision", "recall", "f1"],
+        scoring=["precision", "recall", "f1_macro"],
     )
-    print(f"\n{name} Model Evaluation (cross-validation)")
-    print("F1:", scores["test_f1"].mean())
-    print("Recall:", scores["test_recall"].mean())
-    print("Precision:", scores["test_precision"].mean())
 
     pipeline.fit(x_train, y_train)
 
     probabilities = pipeline.predict_proba(features.iloc[test])[:, 1]
     predictions = (probabilities >= threshold).astype(int)
 
-    # predictions = pipeline.predict(features.iloc[test])
-    
-    print("\nTraining distribution:")
-    print(y_train.value_counts(normalize=True) * 100)
-    print("\nTesting distribution:")
-    print(target.iloc[test].value_counts(normalize=True) * 100)
-    print("\nPredicted distribution:")
-    print(pd.Series(predictions).value_counts())
+    actual = target.iloc[test]
+    report = classification_report(actual, predictions, output_dict=True, zero_division=0)
+    correct_negatives, false_alarms, missed, caught = confusion_matrix(
+        actual, predictions, labels=[0, 1]
+    ).ravel()
+    return {
+        "Precision": report["1"]["precision"],
+        "Recall": report["1"]["recall"],
+        "Alert F1": report["1"]["f1-score"],
+        "Macro F1": report["macro avg"]["f1-score"],
+        "Accuracy": report["accuracy"],
+        "Caught": caught,
+        "Missed": missed,
+        "False alarms": false_alarms,
+        "Correct negatives": correct_negatives,
+        "CV precision": scores["test_precision"].mean(),
+        "CV recall": scores["test_recall"].mean(),
+        "CV macro F1": scores["test_f1_macro"].mean(),
+    }
 
-    print("\nTest-set evaluation:", file=open("test_results.txt", "a"))
-    print(classification_report(target.iloc[test], predictions, zero_division=0))
+
+def print_comparison(title, results, columns):
+    print(f"\n{title}")
+    print("-" * len(title))
+    print(results[columns].to_string(float_format="{:.1%}".format))
 
 
 def main():
+    print("Starting analysis...")
+    results_path = Path(__file__).resolve().with_name("test_results.txt")
+    with results_path.open("w", encoding="utf-8", buffering=1) as output, redirect_stdout(output):
+        print("HEALTH ALERT PREDICTION REPORT")
+        print("==============================")
+        run_analysis()
+    print("Results writen to:", results_path)
+    print("Finished successfully!")
+
+
+def run_analysis():
     measurements, labels, activity = load_data(DATA_DIR)
     show_alert_distribution(labels)
-    table = build_prediction_table(measurements, labels, activity)
+    table = build_prediction_table(measurements, labels)  # Add activity later.
     show_prediction_summary(table)
 
+    features = table.drop(columns=["patient_id", "date", TARGET])
+    features["age"] = features["age"].map(AGE_CODES)
+    features["sex"] = features["sex"].map(SEX_CODES)
+    target = table[TARGET]
+    groups = table["patient_id"]
 
-    lr_pipeline, lr_pipeline_with_smote, lr_pipeline_with_smote_and_pca, rf_pipeline, rf_pipeline_with_smote, rf_pipeline_with_smote_and_pca, xgb_pipeline, xgb_pipeline_with_pca = build_pipelines()
-    
-    evaluate_model("Logistic Regression", lr_pipeline, table)
+    # Every model uses the same held-out patients.
+    splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=RANDOM_STATE)
+    train, test = next(splitter.split(features, target, groups))
+    print("\nPatient split")
+    print("-------------")
+    for name, rows in [("Training", train), ("Test", test)]:
+        alerts = target.iloc[rows]
+        print(f"{name:<10} {groups.iloc[rows].nunique()} patients  {len(rows):>5,} patient-days  "
+              f"{alerts.sum():>4,} alert days ({alerts.mean():.1%})")
 
-    evaluate_model("Logistic Regression with SMOTE", lr_pipeline_with_smote, table)
+    names = [
+        "Logistic regression",
+        "Logistic regression + SMOTE",
+        "Logistic regression + SMOTE + PCA",
+        "Random forest",
+        "Random forest + SMOTE",
+        "Random forest + SMOTE + PCA",
+        "XGBoost",
+        "XGBoost + PCA",
+    ]
+    threshold = 0.25
+    results = {}
+    for name, pipeline in zip(names, build_pipelines()):
+        results[name] = evaluate_model(pipeline, features, target, groups, train, test, threshold)
+    results = pd.DataFrame.from_dict(results, orient="index")
 
-    evaluate_model("Logistic Regression with SMOTE and PCA", lr_pipeline_with_smote_and_pca, table)
+    print_comparison(
+        f"Test scores on held-out patients at a {threshold:.0%} warning threshold",
+        results, ["Precision", "Recall", "Alert F1", "Macro F1", "Accuracy"],
+    )
+    print("\nPrecision is the share of warnings followed by an alert.")
+    print("Recall is the share of alert days the model caught.")
+    print("Alert F1 combines precision and recall. Macro F1 averages F1 across both classes.")
+    print("Accuracy counts all correct predictions, including days without alerts.")
 
-    evaluate_model("Random Forest", rf_pipeline, table, threshold=0.25)
+    print_comparison(
+        "Test outcomes in patient-days", results,
+        ["Caught", "Missed", "False alarms", "Correct negatives"],
+    )
+    print("\nA false alarm is a warning on a day without an alert.")
+    print("A correct negative is a day with neither a warning nor an alert.")
 
-    evaluate_model("Random Forest with SMOTE", rf_pipeline_with_smote, table, threshold=0.25)
-
-    evaluate_model("Random Forest with SMOTE and PCA", rf_pipeline_with_smote_and_pca, table, threshold=0.25)
-
-    evaluate_model("XGBoost", xgb_pipeline, table, threshold=0.25)
-
-    evaluate_model("XGBoost with PCA", xgb_pipeline_with_pca, table, threshold=0.25)
+    print_comparison(
+        "Cross-validation on training patients", results,
+        ["CV precision", "CV recall", "CV macro F1"],
+    )
+    print("\nScores average five patient-grouped folds using each model's default decision rule.")
 
 
 if __name__ == "__main__":
