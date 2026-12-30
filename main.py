@@ -52,6 +52,10 @@ def load_data(data_dir):
     labels = pd.read_csv(data_dir / "Labels.csv", parse_dates=["date"])
     demographics = pd.read_csv(data_dir / "Demographics.csv")
     activity = pd.read_csv(data_dir / "Activity.csv", parse_dates=["date"])
+    labels = labels[
+    (labels["type"] != "Weight") &
+    (labels["type"] != "Body temperature")
+    ]
 
 
     # Keep demographics for patients who have activity records only.
@@ -93,14 +97,12 @@ def show_alert_distribution(labels):
         height=5,
     )
 
-def build_prediction_table(measurements, labels, activity=None):
+def build_prediction_table(measurements, labels):
     """At midnight, use the past 24 hours to predict alerts in the next 24 hours."""
 
     keys = ["patient_id", "date"]
 
     events = measurements[keys]
-    if activity is not None:
-        events = pd.concat([events, activity[keys]], ignore_index=True)
 
     # Generate one prediction at midnight each day.
     bounds = events.groupby("patient_id")["date"].agg(["min", "max"]).dropna()
@@ -288,6 +290,59 @@ def print_comparison(title, results, columns):
     print("-" * len(title))
     print(results[columns].to_string(float_format="{:.1%}".format))
 
+def add_activity_features(table, activity):
+    activity = activity.copy()
+
+    # Assign events to the corresponding prediction time.
+    activity["prediction_time"] = (
+        (activity["date"] - pd.Timedelta(nanoseconds=1))
+        .dt.normalize() + pd.Timedelta(days=1)
+    )
+
+    # Identify nighttime activity.
+    activity["at_night"] = (
+        activity["date"].dt.hour < 6
+    ).astype(int)
+
+    # Count events for each patient, day and location.
+    counts = (
+        activity.groupby([
+            "patient_id",
+            "prediction_time",
+            "location_name"
+        ])
+        .size()
+        .unstack(fill_value=0)
+    )
+
+    # Rename the location columns.
+    counts.columns = [
+        f"activity_{location.lower().replace(' ', '_')}_count"
+        for location in counts.columns
+    ]
+
+    # Calculate total and nighttime activity.
+    summary = activity.groupby([
+        "patient_id", "prediction_time"
+    ]).agg(
+        activity_total_count=("location_name", "size"),
+        activity_night_count=("at_night", "sum")
+    )
+
+    activity_features = counts.join(summary).reset_index()
+
+    activity_features = activity_features.rename(
+        columns={"prediction_time": "date"}
+    )
+
+    # Add activity features to the prediction table.
+    return table.merge(
+        activity_features,
+        on=["patient_id", "date"],
+        how="left",
+        validate="one_to_one"
+    )
+
 def main():
     print("Starting analysis...")
     results_path = Path(__file__).resolve().with_name("test_results.txt")
@@ -357,6 +412,51 @@ def run_analysis():
         ["CV precision", "CV recall", "CV macro F1"],
     )
     print("\nScores average five patient-grouped folds using each model's default decision rule.")
+
+    # Create a separate feature set including activity.
+    activity_table = add_activity_features(table, activity)
+
+    activity_features = activity_table.drop(
+        columns=["patient_id", "date", TARGET]
+    )
+
+    activity_features["age"] = activity_features["age"].map(AGE_CODES)
+    activity_features["sex"] = activity_features["sex"].map(SEX_CODES)
+
+    # Evaluate all models again, now including activity.
+    activity_results = {}
+
+    for name, pipeline in zip(names, build_pipelines()):
+        activity_results[name] = evaluate_model(
+            pipeline, activity_features, target,
+            groups, train, test, threshold
+        )
+
+    activity_results = pd.DataFrame.from_dict(
+        activity_results, orient="index"
+    )
+
+    print_comparison(
+        "Test scores WITH activity",
+        activity_results,
+        ["Precision", "Recall", "Alert F1", "Macro F1", "Accuracy"]
+    )
+
+    print_comparison(
+        "Cross-validation WITH activity",
+        activity_results,
+        ["CV precision", "CV recall", "CV macro F1"]
+    )
+
+    print_comparison(
+    "Difference after adding activity",
+    activity_results - results,
+    ["Precision", "Recall", "Alert F1", "Macro F1", "Accuracy"]
+    )
+
+    
+
+
 
 
 if __name__ == "__main__":
