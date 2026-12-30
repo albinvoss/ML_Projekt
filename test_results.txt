@@ -1,25 +1,25 @@
 HEALTH ALERT PREDICTION REPORT
 ==============================
-Prediction dates    03 Apr 2019 to 30 Jun 2019
+Prediction dates    03 Apr 2019 to 29 Jun 2019
 Each midnight, the previous 24 hours of readings inform a forecast for the next 24 hours.
 A positive day means the patient had at least one alert during the forecast period.
 
 Patient split
 -------------
-Training   42 patients  1,995 patient-days   310 alert days (15.5%)
-Test       11 patients    593 patient-days   107 alert days (18.0%)
+Training   40 patients  2,132 patient-days   342 alert days (16.0%)
+Test       11 patients    403 patient-days    70 alert days (17.4%)
 
 Test scores on held-out patients at a 25% warning threshold
 -----------------------------------------------------------
                                    Precision  Recall  Alert F1  Macro F1  Accuracy
-Logistic regression                    19.0%   95.3%     31.6%     25.1%     25.6%
-Logistic regression + SMOTE            18.6%   90.7%     30.8%     26.4%     26.6%
-Logistic regression + SMOTE + PCA      18.8%   92.5%     31.2%     25.9%     26.3%
-Random forest                          29.7%   28.0%     28.8%     56.9%     75.0%
-Random forest + SMOTE                  22.9%   51.4%     31.7%     51.7%     60.0%
-Random forest + SMOTE + PCA            22.4%   56.1%     32.0%     50.3%     57.0%
-XGBoost                                29.0%    8.4%     13.0%     50.8%     79.8%
-XGBoost + PCA                          28.4%   17.8%     21.8%     54.2%     77.1%
+Logistic regression                    13.6%   67.1%     22.6%     20.0%     20.1%
+Logistic regression + SMOTE            13.4%   58.6%     21.8%     26.5%     26.8%
+Logistic regression + SMOTE + PCA      13.1%   58.6%     21.4%     25.1%     25.3%
+Random forest                          31.8%   38.6%     34.8%     59.7%     74.9%
+Random forest + SMOTE                  19.0%   57.1%     28.6%     45.3%     50.4%
+Random forest + SMOTE + PCA            18.1%   58.6%     27.6%     42.7%     46.7%
+XGBoost                                12.5%    4.3%      6.4%     47.0%     78.2%
+XGBoost + PCA                          37.1%   18.6%     24.8%     56.7%     80.4%
 
 Precision is the share of warnings followed by an alert.
 Recall is the share of alert days the model caught.
@@ -29,14 +29,14 @@ Accuracy counts all correct predictions, including days without alerts.
 Test outcomes in patient-days
 -----------------------------
                                    Caught  Missed  False alarms  Correct negatives
-Logistic regression                   102       5           436                 50
-Logistic regression + SMOTE            97      10           425                 61
-Logistic regression + SMOTE + PCA      99       8           429                 57
-Random forest                          30      77            71                415
-Random forest + SMOTE                  55      52           185                301
-Random forest + SMOTE + PCA            60      47           208                278
-XGBoost                                 9      98            22                464
-XGBoost + PCA                          19      88            48                438
+Logistic regression                    47      23           299                 34
+Logistic regression + SMOTE            41      29           266                 67
+Logistic regression + SMOTE + PCA      41      29           272                 61
+Random forest                          27      43            58                275
+Random forest + SMOTE                  40      30           170                163
+Random forest + SMOTE + PCA            41      29           186                147
+XGBoost                                 3      67            21                312
+XGBoost + PCA                          13      57            22                311
 
 A false alarm is a warning on a day without an alert.
 A correct negative is a day with neither a warning nor an alert.
@@ -44,13 +44,13 @@ A correct negative is a day with neither a warning nor an alert.
 Cross-validation on training patients
 -------------------------------------
                                    CV precision  CV recall  CV macro F1
-Logistic regression                       22.2%      54.0%        53.3%
-Logistic regression + SMOTE               22.0%      53.6%        53.2%
-Logistic regression + SMOTE + PCA         21.7%      51.2%        52.7%
-Random forest                             44.4%       6.6%        51.2%
-Random forest + SMOTE                     34.9%      16.8%        55.4%
-Random forest + SMOTE + PCA               23.7%      24.3%        54.4%
-XGBoost                                   33.4%       8.8%        52.3%
-XGBoost + PCA                             32.2%       9.9%        52.5%
+Logistic regression                       24.2%      52.5%        53.7%
+Logistic regression + SMOTE               22.4%      49.5%        51.7%
+Logistic regression + SMOTE + PCA         23.1%      49.8%        53.0%
+Random forest                             52.5%       7.6%        50.9%
+Random forest + SMOTE                     24.5%      18.0%        52.5%
+Random forest + SMOTE + PCA               23.8%      16.7%        52.3%
+XGBoost                                   21.9%       7.9%        49.7%
+XGBoost + PCA                             33.0%      14.3%        52.8%
 
 Scores average five patient-grouped folds using each model's default decision rule.

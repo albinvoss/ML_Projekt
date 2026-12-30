@@ -59,7 +59,6 @@ def load_data(data_dir):
 
     return measurements, labels, activity
 
-
 def plot_percentages(percentages, title, xlabel, ylabel, height, xlim=None):
     """
     Plot a horizontal bar chart of percentages.
@@ -77,7 +76,6 @@ def plot_percentages(percentages, title, xlabel, ylabel, height, xlim=None):
     ax.invert_yaxis()
     plt.tight_layout()
     plt.show()
-
 
 def show_alert_distribution(labels):
     """
@@ -110,7 +108,7 @@ def build_prediction_table(measurements, labels, activity=None):
     schedule = []
     for patient_id, period in bounds.iterrows():
         first = (period["min"] + OBSERVATION_WINDOW).ceil("D")
-        last = period["max"].normalize()
+        last = (period["max"] - PREDICTION_WINDOW).floor("D")
 
         for prediction_time in pd.date_range(first, last, freq="24h"):
             schedule.append((patient_id, prediction_time))
@@ -165,7 +163,6 @@ def build_prediction_table(measurements, labels, activity=None):
 
     return table
 
-
 def show_prediction_summary(table):
     """
     Show a summary of the prediction table, including the distribution
@@ -184,7 +181,6 @@ def show_prediction_summary(table):
         height=7,
         xlim=(0, 100),
     )
-
 
 def build_pipelines():
     """
@@ -229,9 +225,12 @@ def build_pipelines():
 
     rf_pipeline_with_smote_and_pca = Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
-            ("smote", SMOTE(sampling_strategy="not majority", k_neighbors=5, random_state=RANDOM_STATE)),
+            ("scaler", StandardScaler()),
+            ("smote", SMOTE(random_state=RANDOM_STATE)),
             ("pca", PCA(n_components=0.95)),
-            ("classifier", RandomForestClassifier(random_state=RANDOM_STATE)),
+            ("classifier", RandomForestClassifier(
+                random_state=RANDOM_STATE
+            ))
         ])
 
     xgb_pipeline = Pipeline([
@@ -247,7 +246,6 @@ def build_pipelines():
 
 
     return lr_pipeline, lr_pipeline_with_smote, lr_pipeline_with_smote_and_PCA, rf_pipeline, rf_pipeline_with_smote, rf_pipeline_with_smote_and_pca, xgb_pipeline, xgb_pipeline_with_pca
-
 
 def evaluate_model(pipeline, features, target, groups, train, test, threshold):
     x_train, y_train = features.iloc[train], target.iloc[train]
@@ -285,12 +283,10 @@ def evaluate_model(pipeline, features, target, groups, train, test, threshold):
         "CV macro F1": scores["test_f1_macro"].mean(),
     }
 
-
 def print_comparison(title, results, columns):
     print(f"\n{title}")
     print("-" * len(title))
     print(results[columns].to_string(float_format="{:.1%}".format))
-
 
 def main():
     print("Starting analysis...")
@@ -301,7 +297,6 @@ def main():
         run_analysis()
     print("Results writen to:", results_path)
     print("Finished successfully!")
-
 
 def run_analysis():
     measurements, labels, activity = load_data(DATA_DIR)
